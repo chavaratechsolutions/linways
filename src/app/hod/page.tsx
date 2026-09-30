@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import DashboardLayout from "@/components/DashboardLayout";
 import { db } from "@/lib/firebase";
-import { collection, query, where, onSnapshot, getDocs } from "firebase/firestore";
+import { collection, query, where, getDocs, getCountFromServer } from "firebase/firestore";
 import { Users, ClipboardList, Clock, CheckCircle, Calendar, UserPlus, AlertCircle } from "lucide-react";
 import Link from "next/link";
 import { useAuth } from "@/lib/AuthContext";
@@ -25,67 +25,75 @@ export default function HodDashboard() {
     useEffect(() => {
         if (!db || !user || !userData?.department) return;
 
-        let unsubscribeLeaves: (() => void) | undefined;
+        const fetchData = async () => {
+            try {
+                // 1. Fetch Staff Count and IDs
+                const staffQ = query(
+                    collection(db, "users"),
+                    where("role", "==", "staff"),
+                    where("department", "==", userData.department)
+                );
+                
+                const staffSnap = await getDocs(staffQ);
+                const staffIds = staffSnap.docs.map(doc => doc.id);
 
-        // 1. Fetch Staff in My Department
-        const staffQ = query(
-            collection(db, "users"),
-            where("role", "==", "staff"),
-            where("department", "==", userData.department)
-        );
+                let totalReq = 0;
+                let pendingReq = 0;
+                let approvedReq = 0;
 
-        const unsubscribeStaff = onSnapshot(staffQ, (staffSnapshot) => {
-            const staffIds = staffSnapshot.docs.map(doc => doc.id);
-
-            // Update Staff Count
-            setStats(prev => ({
-                ...prev,
-                totalStaff: staffSnapshot.size
-            }));
-
-            // Clean up previous leaves listener if it exists
-            if (unsubscribeLeaves) {
-                unsubscribeLeaves();
-            }
-
-            // 2. Fetch All Leaves and Filter by Staff IDs
-            const leavesQ = query(collection(db, "leaves"));
-            unsubscribeLeaves = onSnapshot(leavesQ, (leaveSnapshot) => {
-                if (leaveSnapshot.metadata.fromCache && leaveSnapshot.empty) {
-                    return; // Ignore empty cache
+                // Process in chunks of 10 (Firestore 'in' limit)
+                for (let i = 0; i < staffIds.length; i += 10) {
+                    const chunk = staffIds.slice(i, i + 10);
+                    if(chunk.length === 0) continue;
+                    
+                    const chunkTotalQ = query(collection(db, "leaves"), where("userId", "in", chunk));
+                    const chunkPendingQ = query(collection(db, "leaves"), where("userId", "in", chunk), where("status", "==", "Pending"));
+                    const chunkApprovedQ = query(collection(db, "leaves"), where("userId", "in", chunk), where("status", "==", "Approved"));
+                    
+                    const [totalSnap, pendingSnap, approvedSnap] = await Promise.all([
+                        getCountFromServer(chunkTotalQ),
+                        getCountFromServer(chunkPendingQ),
+                        getCountFromServer(chunkApprovedQ)
+                    ]);
+                    
+                    totalReq += totalSnap.data().count;
+                    pendingReq += pendingSnap.data().count;
+                    approvedReq += approvedSnap.data().count;
                 }
-                const allLeaves = leaveSnapshot.docs.map(d => ({ id: d.id, ...d.data() } as any));
 
-                // Filter leaves to only those from staff in my department
-                const deptLeaves = allLeaves.filter(l => staffIds.includes(l.userId));
-
-                setStats(prev => ({
-                    ...prev,
-                    totalRequests: deptLeaves.length,
-                    pendingLeaves: deptLeaves.filter(l => l.status === "Pending").length,
-                    approvedLeaves: deptLeaves.filter(l => l.status === "Approved").length,
-                }));
+                setStats({
+                    totalStaff: staffSnap.size,
+                    pendingLeaves: pendingReq,
+                    approvedLeaves: approvedReq,
+                    totalRequests: totalReq,
+                });
                 setLoading(false);
-            });
-        });
+            } catch (error) {
+                console.error("Error fetching stats:", error);
+                setLoading(false);
+            }
+        };
+
+        fetchData();
 
         // Fetch My Leaves (Personal View)
-        const myQ = query(collection(db, "leaves"), where("userId", "==", user.uid));
-        const unsubscribeMy = onSnapshot(myQ, (snapshot) => {
-            const leaves = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-            leaves.sort((a: any, b: any) => {
-                const timeA = a.createdAt?.seconds || 0;
-                const timeB = b.createdAt?.seconds || 0;
-                return timeB - timeA;
-            });
-            setMyLeaves(leaves);
-        });
-
-        return () => {
-            unsubscribeStaff();
-            if (unsubscribeLeaves) unsubscribeLeaves();
-            unsubscribeMy();
+        const fetchMyLeaves = async () => {
+            try {
+                const myQ = query(collection(db, "leaves"), where("userId", "==", user.uid));
+                const snapshot = await getDocs(myQ);
+                const leaves = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                leaves.sort((a: any, b: any) => {
+                    const timeA = a.createdAt?.seconds || 0;
+                    const timeB = b.createdAt?.seconds || 0;
+                    return timeB - timeA;
+                });
+                setMyLeaves(leaves);
+            } catch (error) {
+                console.error("Error fetching my leaves:", error);
+            }
         };
+        
+        fetchMyLeaves();
     }, [user, userData]);
 
     // Fetch HOD's own comp leave granted balance

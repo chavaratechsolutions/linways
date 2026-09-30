@@ -6,7 +6,7 @@ import { ClipboardList, Clock, CheckCircle, XCircle, AlertCircle, X } from "luci
 import { useEffect, useState, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { db } from "@/lib/firebase";
-import { collection, query, where, onSnapshot, getDocs } from "firebase/firestore";
+import { collection, query, where, getDocs } from "firebase/firestore";
 import { format } from "date-fns";
 import { Timestamp } from "firebase/firestore";
 import Link from "next/link";
@@ -87,43 +87,42 @@ function StaffDashboardContent() {
             where("userId", "==", user.uid)
         );
 
-        const unsubscribe = onSnapshot(q, (snapshot) => {
-            if (snapshot.metadata.fromCache && snapshot.empty) {
-                return; // Ignore empty cache to wait for server data
+        const fetchLeaves = async () => {
+            try {
+                const snapshot = await getDocs(q);
+                const leavesData = snapshot.docs.map(doc => ({
+                    id: doc.id,
+                    ...doc.data()
+                })) as LeaveRequest[];
+
+                leavesData.sort((a, b) => {
+                    const timeA = a.createdAt && typeof a.createdAt.toMillis === 'function'
+                        ? a.createdAt.toMillis()
+                        : (a.createdAt?.seconds ? a.createdAt.seconds * 1000 : new Date(a.fromDate || 0).getTime());
+                    const timeB = b.createdAt && typeof b.createdAt.toMillis === 'function'
+                        ? b.createdAt.toMillis()
+                        : (b.createdAt?.seconds ? b.createdAt.seconds * 1000 : new Date(b.fromDate || 0).getTime());
+                    return timeB - timeA;
+                });
+
+                setLeaves(leavesData);
+
+                setStats({
+                    total: leavesData.length,
+                    pending: leavesData.filter(l => l.status === "Pending" || l.status === "Recommended").length,
+                    approved: leavesData.filter(l => l.status === "Approved").length,
+                    rejected: leavesData.filter(l => l.status === "Rejected").length,
+                });
+                setLoading(false);
+                setError(null);
+            } catch (err: any) {
+                console.error("Firestore Error:", err);
+                setError(err.message);
+                setLoading(false);
             }
+        };
 
-            const leavesData = snapshot.docs.map(doc => ({
-                id: doc.id,
-                ...doc.data()
-            })) as LeaveRequest[];
-
-            leavesData.sort((a, b) => {
-                const timeA = a.createdAt && typeof a.createdAt.toMillis === 'function'
-                    ? a.createdAt.toMillis()
-                    : (a.createdAt?.seconds ? a.createdAt.seconds * 1000 : new Date(a.fromDate || 0).getTime());
-                const timeB = b.createdAt && typeof b.createdAt.toMillis === 'function'
-                    ? b.createdAt.toMillis()
-                    : (b.createdAt?.seconds ? b.createdAt.seconds * 1000 : new Date(b.fromDate || 0).getTime());
-                return timeB - timeA;
-            });
-
-            setLeaves(leavesData);
-
-            setStats({
-                total: leavesData.length,
-                pending: leavesData.filter(l => l.status === "Pending" || l.status === "Recommended").length,
-                approved: leavesData.filter(l => l.status === "Approved").length,
-                rejected: leavesData.filter(l => l.status === "Rejected").length,
-            });
-            setLoading(false);
-            setError(null);
-        }, (err) => {
-            console.error("Firestore Error:", err);
-            setError(err.message);
-            setLoading(false);
-        });
-
-        return () => unsubscribe();
+        fetchLeaves();
     }, [user]);
 
     // Fetch HOD-granted comp leave balance

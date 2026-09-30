@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import DashboardLayout from "@/components/DashboardLayout";
 import { db } from "@/lib/firebase";
-import { collection, query, where, onSnapshot, getDocs } from "firebase/firestore";
+import { collection, query, where, getCountFromServer } from "firebase/firestore";
 import { Users, ClipboardList, Clock, CheckCircle, Calendar, UserPlus } from "lucide-react";
 import Link from "next/link";
 
@@ -18,37 +18,39 @@ export default function PrincipalDashboard() {
 
     useEffect(() => {
         if (!db) return;
-        const q = query(collection(db, "leaves"));
-        const unsubscribe = onSnapshot(q, (snapshot) => {
-            if (snapshot.metadata.fromCache && snapshot.empty) {
-                return; // Ignore empty cache
+
+        const fetchData = async () => {
+            try {
+                // 1. Fetch Staff Count using getCountFromServer
+                const staffQ = query(collection(db, "users"), where("role", "==", "staff"));
+                const staffCountSnap = await getCountFromServer(staffQ);
+                const totalStaff = staffCountSnap.data().count;
+
+                // 2. Fetch Leave Stats
+                const pendingQ = query(collection(db, "leaves"), where("status", "==", "Recommended"));
+                const approvedQ = query(collection(db, "leaves"), where("status", "==", "Approved"));
+                const rejectedQ = query(collection(db, "leaves"), where("status", "==", "Rejected"));
+                
+                const [pendingSnap, approvedSnap, rejectedSnap] = await Promise.all([
+                    getCountFromServer(pendingQ),
+                    getCountFromServer(approvedQ),
+                    getCountFromServer(rejectedQ)
+                ]);
+
+                setStats({
+                    totalStaff: totalStaff,
+                    pendingLeaves: pendingSnap.data().count,
+                    approvedLeaves: approvedSnap.data().count,
+                    totalRequests: pendingSnap.data().count + approvedSnap.data().count + rejectedSnap.data().count,
+                });
+                setLoading(false);
+            } catch (error) {
+                console.error("Error fetching stats:", error);
+                setLoading(false);
             }
-            const leaves = snapshot.docs.map(d => d.data());
-
-            // Principal only sees requests that have passed through lower levels
-            const relevantLeaves = leaves.filter(l => {
-                if (l.status === "Pending") return false;
-                if (l.type === "Compensatory Leave" && l.recommendedBy !== "Director") return false;
-                return true;
-            });
-
-            setStats(prev => ({
-                ...prev,
-                totalRequests: relevantLeaves.length,
-                pendingLeaves: relevantLeaves.filter(l => l.status === "Recommended").length,
-                approvedLeaves: relevantLeaves.filter(l => l.status === "Approved").length,
-            }));
-            setLoading(false);
-        });
-
-        const fetchStaffCount = async () => {
-            const staffQ = query(collection(db, "users"), where("role", "==", "staff"));
-            const staffSnap = await getDocs(staffQ);
-            setStats(prev => ({ ...prev, totalStaff: staffSnap.size }));
         };
 
-        fetchStaffCount();
-        return () => unsubscribe();
+        fetchData();
     }, []);
 
     const statCards = [
