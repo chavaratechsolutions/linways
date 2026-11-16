@@ -85,7 +85,7 @@ export default function EditLeavePage({ params }: { params: Promise<{ id: string
         if (isToday(dateString)) {
             const now = new Date();
             const currentMinutes = now.getHours() * 60 + now.getMinutes();
-            const limit830 = 8 * 60 + 30;  // 8:30 AM
+            const limit1100 = 11 * 60;      // 11:00 AM
             const limit1230 = 12 * 60 + 30; // 12:30 PM
 
             // If time > 12:30 PM, restrict ALL sessions (Day blocked)
@@ -93,8 +93,8 @@ export default function EditLeavePage({ params }: { params: Promise<{ id: string
                 return [];
             }
 
-            // If time > 8:30 AM, restrict Full Day and Forenoon -> Only Afternoon allowed
-            if (currentMinutes > limit830) {
+            // If time > 11:00 AM, restrict Full Day and Forenoon -> Only Afternoon allowed
+            if (currentMinutes > limit1100) {
                 return ["Afternoon"];
             }
         }
