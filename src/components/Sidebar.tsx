@@ -13,7 +13,9 @@ import {
     X,
     LucideIcon,
     Lock,
-    FileUp
+    FileUp,
+    Receipt,
+    Bell
 } from "lucide-react";
 import { signOut } from "firebase/auth";
 import { auth } from "@/lib/firebase";
@@ -60,6 +62,7 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
         { name: "Dashboard", href: "/staff", icon: LayoutDashboard },
         { name: "Request Leave", href: "/staff/request", icon: FilePlus },
         { name: "My History", href: "/staff/history", icon: ClipboardList },
+        { name: "Salary Slip", href: "/staff/salary-slip", icon: Receipt },
         { name: "Change Password", href: "/staff/change-password", icon: Lock },
     ];
 
@@ -67,31 +70,35 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
         {
             name: role === "princi" ? "Principal Dashboard" :
                 role === "dir" ? "Director Dashboard" :
-                    role === "hod" ? "HOD Dashboard" : "Admin Dashboard",
+                    role === "hod" ? "HOD Dashboard" :
+                        role === "office" ? "Office Dashboard" : "Admin Dashboard",
             href: role === "princi" ? "/principal" :
                 role === "dir" ? "/director" :
-                    role === "hod" ? "/hod" : "/admin",
+                    role === "hod" ? "/hod" :
+                        role === "office" ? "/office" : "/admin",
             icon: LayoutDashboard
         },
         {
             name: "Manage Requests",
             href: role === "princi" ? "/principal/requests" :
                 role === "dir" ? "/director/requests" :
-                    role === "hod" ? "/hod/requests" : "/admin/requests",
+                    role === "hod" ? "/hod/requests" :
+                        role === "office" ? "/office/requests" : "/admin/requests",
             icon: Calendar,
             subItems: [
-                { name: "All", href: role === "princi" ? "/principal/requests?status=All" : role === "dir" ? "/director/requests?status=All" : role === "hod" ? "/hod/requests?status=All" : "/admin/requests?status=All" },
-                { name: "Pending", href: role === "princi" ? "/principal/requests?status=Pending" : role === "dir" ? "/director/requests?status=Pending" : role === "hod" ? "/hod/requests?status=Pending" : "/admin/requests?status=Pending" },
-                { name: "Recommended", href: role === "princi" ? "/principal/requests?status=Recommended" : role === "dir" ? "/director/requests?status=Recommended" : role === "hod" ? "/hod/requests?status=Recommended" : "/admin/requests?status=Recommended" },
-                { name: "Approved", href: role === "princi" ? "/principal/requests?status=Approved" : role === "dir" ? "/director/requests?status=Approved" : role === "hod" ? "/hod/requests?status=Approved" : "/admin/requests?status=Approved" },
-                { name: "Rejected", href: role === "princi" ? "/principal/requests?status=Rejected" : role === "dir" ? "/director/requests?status=Rejected" : role === "hod" ? "/hod/requests?status=Rejected" : "/admin/requests?status=Rejected" },
+                { name: "All", href: role === "princi" ? "/principal/requests?status=All" : role === "dir" ? "/director/requests?status=All" : role === "hod" ? "/hod/requests?status=All" : role === "office" ? "/office/requests?status=All" : "/admin/requests?status=All" },
+                { name: "Pending", href: role === "princi" ? "/principal/requests?status=Pending" : role === "dir" ? "/director/requests?status=Pending" : role === "hod" ? "/hod/requests?status=Pending" : role === "office" ? "/office/requests?status=Pending" : "/admin/requests?status=Pending" },
+                { name: "Recommended", href: role === "princi" ? "/principal/requests?status=Recommended" : role === "dir" ? "/director/requests?status=Recommended" : role === "hod" ? "/hod/requests?status=Recommended" : role === "office" ? "/office/requests?status=Recommended" : "/admin/requests?status=Recommended" },
+                { name: "Approved", href: role === "princi" ? "/principal/requests?status=Approved" : role === "dir" ? "/director/requests?status=Approved" : role === "hod" ? "/hod/requests?status=Approved" : role === "office" ? "/office/requests?status=Approved" : "/admin/requests?status=Approved" },
+                { name: "Rejected", href: role === "princi" ? "/principal/requests?status=Rejected" : role === "dir" ? "/director/requests?status=Rejected" : role === "hod" ? "/hod/requests?status=Rejected" : role === "office" ? "/office/requests?status=Rejected" : "/admin/requests?status=Rejected" },
             ]
         },
         {
             name: "Staffs",
             href: role === "princi" ? "/principal/staffs" :
                 role === "dir" ? "/director/staffs" :
-                    role === "hod" ? "/hod/staffs" : "/admin/staffs",
+                    role === "hod" ? "/hod/staffs" :
+                        role === "office" ? "/office/staffs" : "/admin/staffs",
             icon: ClipboardList
         },
     ];
@@ -103,14 +110,24 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
             { name: "Add Leave", href: "/admin/add-leave", icon: FilePlus },
             { name: "Bulk Leave Upload", href: "/admin/leaves/bulk", icon: FileUp },
             { name: "Upload Salary Slip", href: "/admin/upload-salary-slip", icon: FileUp },
-            { name: "Uncounted Leaves", href: "/admin/uncounted-leaves", icon: FilePlus }
+            { name: "Uncounted Leaves", href: "/admin/uncounted-leaves", icon: FilePlus },
+            { name: "Additional Duty Leave", href: "/admin/additional-duty-leave", icon: Calendar },
+            { name: "Notifications", href: "/admin/notifications", icon: Bell }
         );
-    } else if (role === "hod" || role === "princi" || role === "dir") {
+    } else if (role === "hod" || role === "princi" || role === "dir" || role === "office") {
         adminLinks.push({
             name: "Change Password",
-            href: role === "hod" ? "/hod/change-password" : role === "princi" ? "/principal/change-password" : "/director/change-password",
+            href: role === "hod" ? "/hod/change-password" : role === "princi" ? "/principal/change-password" : role === "dir" ? "/director/change-password" : "/office/change-password",
             icon: Lock
         });
+    }
+
+    if (role === "office") {
+        adminLinks.push(
+            { name: "Add Leave", href: "/office/add-leave", icon: FilePlus },
+            { name: "Uncounted Leaves", href: "/office/uncounted-leaves", icon: FilePlus },
+            { name: "Upload Salary Slip", href: "/office/upload-salary-slip", icon: FileUp }
+        );
     }
 
     if (role === "dir") {
@@ -123,7 +140,8 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
 
     if (role === "princi") {
         adminLinks.push(
-            { name: "Uncounted Leaves", href: "/principal/uncounted-leaves", icon: FilePlus }
+            { name: "Uncounted Leaves", href: "/principal/uncounted-leaves", icon: FilePlus },
+            { name: "Additional Duty Leave", href: "/principal/additional-duty-leave", icon: Calendar }
         );
     }
 
@@ -131,11 +149,12 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
         adminLinks.push(
             { name: "Manage Comp Leave", href: "/hod/comp-leave", icon: FileUp },
             { name: "Request Leave", href: "/hod/request", icon: FilePlus },
-            { name: "My History", href: "/hod/history", icon: ClipboardList }
+            { name: "My History", href: "/hod/history", icon: ClipboardList },
+            { name: "Salary Slip", href: "/hod/salary-slip", icon: Receipt }
         );
     }
 
-    const links = (role === "admin" || role === "dir" || role === "princi" || role === "hod") ? adminLinks : staffLinks;
+    const links = (role === "admin" || role === "dir" || role === "princi" || role === "hod" || role === "office") ? adminLinks : staffLinks;
 
     let dashboardHref = "/";
     if (user) {
@@ -143,6 +162,7 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
         else if (role === "dir") dashboardHref = "/director";
         else if (role === "princi") dashboardHref = "/principal";
         else if (role === "hod") dashboardHref = "/hod";
+        else if (role === "office") dashboardHref = "/office";
         else dashboardHref = "/staff";
     }
 
@@ -151,7 +171,7 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
             {/* Mobile Overlay */}
             <div
                 className={cn(
-                    "fixed inset-0 z-40 bg-gray-900/50 backdrop-blur-sm [@media(min-aspect-ratio:3/2)]:hidden transition-opacity duration-300",
+                    "fixed inset-0 z-40 bg-gray-900/50 backdrop-blur-sm [@media(min-aspect-ratio:3/2)]:hidden transition-opacity duration-300 print:hidden",
                     isOpen ? "opacity-100" : "opacity-0 pointer-events-none"
                 )}
                 onClick={() => setIsOpen(false)}
@@ -159,7 +179,7 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
 
             {/* Sidebar */}
             <div className={cn(
-                "fixed inset-y-0 left-0 z-50 w-64 flex-col bg-white border-r border-gray-200 transform transition-transform duration-300 ease-in-out [@media(min-aspect-ratio:3/2)]:static [@media(min-aspect-ratio:3/2)]:translate-x-0",
+                "fixed inset-y-0 left-0 z-50 w-64 flex-col bg-white border-r border-gray-200 transform transition-transform duration-300 ease-in-out [@media(min-aspect-ratio:3/2)]:static [@media(min-aspect-ratio:3/2)]:translate-x-0 print:hidden",
                 isOpen ? "translate-x-0" : "-translate-x-full"
             )}>
                 <div className="flex h-16 items-center justify-between border-b border-gray-200 px-6">
@@ -205,7 +225,7 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
                                                 onClick={() => setIsOpen(false)}
                                                 className={cn(
                                                     "px-4 py-1.5 text-xs font-medium rounded-r-lg transition-colors border-l-2",
-                                                    (mounted && (pathname + window.location.search === sub.href)) || ((pathname === "/admin/requests" || pathname === "/director/requests" || pathname === "/principal/requests" || pathname === "/hod/requests") && sub.name === "Pending" && (mounted && !window.location.search))
+                                                    (mounted && (pathname + window.location.search === sub.href)) || ((pathname === "/admin/requests" || pathname === "/director/requests" || pathname === "/principal/requests" || pathname === "/hod/requests" || pathname === "/office/requests") && sub.name === "Pending" && (mounted && !window.location.search))
                                                         ? "text-blue-700 bg-blue-50/50 border-blue-600"
                                                         : "text-gray-500 hover:text-gray-900 hover:bg-gray-50 border-transparent"
                                                 )}

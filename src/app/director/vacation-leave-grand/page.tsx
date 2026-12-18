@@ -34,7 +34,7 @@ export default function VacationLeaveGrand() {
 
     useEffect(() => {
         if (!db) return;
-        const staffQuery = query(collection(db, "users"), where("role", "in", ["staff", "princi", "dir", "hod"]));
+        const staffQuery = query(collection(db, "users"), where("role", "in", ["staff", "princi", "dir", "hod", "office"]));
         const unsubs = onSnapshot(staffQuery, (snap) => {
             const data = snap.docs.map(doc => {
                 const user = doc.data();

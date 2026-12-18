@@ -34,7 +34,8 @@ export default function EditStaffModal({ staff, onClose }: EditStaffModalProps) 
                 ...formData,
                 role: formData.designation === "Principal" ? "princi" :
                     formData.designation === "Director" ? "dir" :
-                        formData.designation === "Head of Department" ? "hod" : "staff"
+                        formData.designation === "Head of Department" ? "hod" :
+                            formData.designation === "Office" ? "office" : "staff"
             });
             onClose();
         } catch (err: any) {
@@ -121,6 +122,7 @@ export default function EditStaffModal({ staff, onClose }: EditStaffModalProps) 
                                 <option value="Principal">Principal</option>
                                 <option value="Director">Director</option>
                                 <option value="ERP Admin">ERP Admin</option>
+                                <option value="Office">Office</option>
                                 <option value="Head of Department">Head of Department</option>
                                 <option value="Professor">Professor</option>
                                 <option value="Associate Professor">Associate Professor</option>

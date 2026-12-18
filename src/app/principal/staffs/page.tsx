@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import DashboardLayout from "@/components/DashboardLayout";
 import { db } from "@/lib/firebase";
 import { collection, query, where, onSnapshot } from "firebase/firestore";
 import EditStaffModal from "./EditStaffModal";
 import { Users, AlertCircle, Calendar, Pencil, Search, ArrowUpDown, ArrowUp, ArrowDown, Phone, MapPin, Briefcase } from "lucide-react";
-import { format, startOfYear, endOfYear } from "date-fns";
-import { LEAVE_LIMITS, LeaveType, COMP_VALIDITY_MS } from "@/lib/constants";
 import Link from "next/link";
+import LeaveYearScopeControl from "@/components/LeaveYearScopeControl";
+import { computeStaffOverviewLeaveMetrics, ScopedLeaveBase } from "@/lib/leaveYearScope";
+import { useLeaveYearScope } from "@/lib/useLeaveYearScope";
+import { CompGrantInput } from "@/lib/compLeave";
 
 
 interface StaffData {
@@ -35,97 +37,64 @@ interface SortConfig {
 }
 
 export default function AdminStaffOverview() {
-    const [staffs, setStaffs] = useState<StaffData[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
-    const [mounted, setMounted] = useState(false);
+    const [usersLoading, setUsersLoading] = useState(true);
+    const [usersError, setUsersError] = useState<string | null>(null);
     const [editingStaff, setEditingStaff] = useState<StaffData | null>(null);
     const [searchTerm, setSearchTerm] = useState("");
     const [filterDepartment, setFilterDepartment] = useState("All");
     const [sortConfig, setSortConfig] = useState<SortConfig>({ key: 'displayName', direction: 'asc' });
 
     const [rawUsers, setRawUsers] = useState<any[]>([]);
-    const [rawLeaves, setRawLeaves] = useState<any[]>([]);
-    const [rawGrants, setRawGrants] = useState<any[]>([]);
+    const [rawGrants, setRawGrants] = useState<CompGrantInput[]>([]);
+    const {
+        scope,
+        setScope,
+        bounds,
+        leaves: scopedLeaves,
+        loading: leavesLoading,
+        error: leavesError,
+        now,
+    } = useLeaveYearScope<ScopedLeaveBase>();
 
-    useEffect(() => {
-        setMounted(true);
-    }, []);
+    const loading = usersLoading || leavesLoading;
+    const error = usersError || leavesError;
 
     // 1. Fetch Users
     useEffect(() => {
         if (!db) return;
-        const staffQuery = query(collection(db, "users"), where("role", "in", ["staff", "princi", "dir", "hod"]));
+        const staffQuery = query(collection(db, "users"), where("role", "in", ["staff", "princi", "dir", "hod", "office"]));
         return onSnapshot(staffQuery, (snap) => {
             setRawUsers(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+            setUsersLoading(false);
         }, (err) => {
             console.error("Users fetch error:", err);
-            setError("Failed to fetch staff data.");
+            setUsersError("Failed to fetch staff data.");
+            setUsersLoading(false);
         });
     }, []);
 
-    // 2. Fetch Leaves
-    useEffect(() => {
-        if (!db) return;
-        const leavesQuery = query(collection(db, "leaves"), where("status", "==", "Approved"));
-        return onSnapshot(leavesQuery, (snap) => {
-            setRawLeaves(snap.docs.map(doc => doc.data()));
-        }, (err) => {
-            console.error("Leaves fetch error:", err);
-            setError("Failed to fetch leave data.");
-        });
-    }, []);
-
-    // 3. Fetch Grants
+    // 2. Fetch Grants
     useEffect(() => {
         if (!db) return;
         const grantsQuery = query(collection(db, "compLeaveGrants"), where("status", "==", "Approved"));
         return onSnapshot(grantsQuery, (snap) => {
-            setRawGrants(snap.docs.map(doc => doc.data()));
+            setRawGrants(snap.docs.map(doc => doc.data() as CompGrantInput));
         }, (err) => {
             console.error("Grants fetch error:", err);
-            setError("Failed to fetch grant data.");
+            setUsersError("Failed to fetch grant data.");
         });
     }, []);
 
-    // 4. Compute Staff Data
-    useEffect(() => {
-        const currentYear = new Date().getFullYear();
-        const yearStart = format(startOfYear(new Date()), "yyyy-MM-dd");
-        const yearEnd = format(endOfYear(new Date()), "yyyy-MM-dd");
-        const now = Date.now();
-
-        const updatedStaffs = rawUsers.map(user => {
-            const userLeaves = rawLeaves.filter(l => l.userId === user.id);
-            const userYearLeaves = userLeaves.filter(leave =>
-                leave.fromDate >= yearStart &&
-                leave.fromDate <= yearEnd
+    // 3. Compute Staff Data
+    const staffs: StaffData[] = useMemo(() => {
+        return rawUsers.map(user => {
+            const { leaveBalances, leavesUsed } = computeStaffOverviewLeaveMetrics(
+                user,
+                scopedLeaves,
+                rawGrants,
+                bounds,
+                now
             );
-
-            const balances: Record<string, number> = {};
-
-            Object.entries(LEAVE_LIMITS).forEach(([type, limit]) => {
-                if (type === "Compensatory Leave") {
-                    const userGrants = rawGrants.filter(g => g.staffId === user.id);
-                    const validGrants = userGrants.filter(data => {
-                        const workDateMs = data.date ? new Date(data.date).getTime() : (data.createdAt?.seconds ?? 0) * 1000;
-                        return (workDateMs + COMP_VALIDITY_MS) >= now;
-                    });
-
-                    const totalGranted = validGrants.reduce((sum, g) => sum + (g.grantedDays || 0), 0);
-                    const compUsed = userLeaves
-                        .filter(l => l.type === "Compensatory Leave" && (l.fromDate || "") >= "2026-03-25")
-                        .reduce((sum, l) => sum + (l.leaveValue || 0), 0);
-
-                    balances[type] = Math.max(0, totalGranted - compUsed);
-                } else {
-                    const used = userYearLeaves
-                        .filter(l => l.type === type)
-                        .reduce((sum, l) => sum + (l.leaveValue || 0), 0);
-                    const extra = type === "Casual Leave" ? (user.extraCasualLeaves || 0) : 0;
-                    balances[type] = Math.max(0, limit - (used + extra));
-                }
-            });
 
             return {
                 id: user.id,
@@ -138,20 +107,13 @@ export default function AdminStaffOverview() {
                 service: user.service,
                 appointmentNo: user.appointmentNo,
                 status: user.status,
-                leavesUsed: userYearLeaves.reduce((sum, leave) => sum + (leave.leaveValue || 0), 0) + (user.extraCasualLeaves || 0),
-                leaveBalances: balances,
+                leavesUsed,
+                leaveBalances,
                 role: user.role || "staff",
                 extraCasualLeaves: user.extraCasualLeaves || 0
             };
         });
-
-        setStaffs(updatedStaffs);
-        setLoading(false);
-    }, [rawUsers, rawLeaves, rawGrants]);
-
-    useEffect(() => {
-        setMounted(true);
-    }, []);
+    }, [rawUsers, scopedLeaves, rawGrants, bounds, now]);
 
     const handleSort = (key: SortKey) => {
         let direction: 'asc' | 'desc' = 'asc';
@@ -206,6 +168,7 @@ export default function AdminStaffOverview() {
         if (role === 'princi') return 'Principal';
         if (role === 'dir') return 'Director';
         if (role === 'hod') return 'HOD';
+        if (role === 'office') return 'Office';
         return 'Staff';
     };
 
@@ -250,7 +213,12 @@ export default function AdminStaffOverview() {
 
                     </div>
 
-                    <div className="flex flex-row gap-2 w-full md:w-auto">
+                    <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+                        <LeaveYearScopeControl
+                            scope={scope}
+                            onScopeChange={setScope}
+                            bounds={bounds}
+                        />
                         <div className="relative flex-1 md:w-72">
                             <div className="absolute inset-y-0 left-0 pl-2.5 md:pl-3 flex items-center pointer-events-none">
                                 <Search className="h-4 w-4 md:h-5 md:w-5 text-gray-400" />
@@ -310,11 +278,13 @@ export default function AdminStaffOverview() {
                                             <span className={`px-2 py-1 text-xs font-bold uppercase rounded-full ${staff.role === 'princi' ? 'bg-purple-100 text-purple-700' :
                                                 staff.role === 'dir' ? 'bg-orange-100 text-orange-700' :
                                                     staff.role === 'hod' ? 'bg-indigo-100 text-indigo-700' :
+                                                        staff.role === 'office' ? 'bg-teal-100 text-teal-700' :
                                                         'bg-gray-100 text-gray-700'
                                                 }`}>
                                                 {staff.role === 'princi' ? 'Principal' :
                                                     staff.role === 'dir' ? 'Director' :
-                                                        staff.role === 'hod' ? 'HOD' : 'Staff'}
+                                                        staff.role === 'hod' ? 'HOD' :
+                                                            staff.role === 'office' ? 'Office' : 'Staff'}
                                             </span>
                                             <button
                                                 onClick={() => setEditingStaff(staff)}
@@ -399,11 +369,13 @@ export default function AdminStaffOverview() {
                                                 <span className={`inline-flex px-2 py-1 text-xs font-bold uppercase rounded-full ${staff.role === 'princi' ? 'bg-purple-100 text-purple-700' :
                                                     staff.role === 'dir' ? 'bg-orange-100 text-orange-700' :
                                                         staff.role === 'hod' ? 'bg-indigo-100 text-indigo-700' :
+                                                            staff.role === 'office' ? 'bg-teal-100 text-teal-700' :
                                                             'bg-gray-100 text-gray-700'
                                                     }`}>
                                                     {staff.role === 'princi' ? 'Principal' :
                                                         staff.role === 'dir' ? 'Director' :
-                                                            staff.role === 'hod' ? 'HOD' : 'Staff'}
+                                                            staff.role === 'hod' ? 'HOD' :
+                                                                staff.role === 'office' ? 'Office' : 'Staff'}
                                                 </span>
                                             </td>
                                             <td className="px-6 py-4 text-sm text-gray-600 font-medium">{staff.designation}</td>

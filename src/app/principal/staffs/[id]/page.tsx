@@ -4,10 +4,10 @@ import { useEffect, useState, use } from "react";
 import DashboardLayout from "@/components/DashboardLayout";
 import { db } from "@/lib/firebase";
 import { doc, getDoc, collection, query, where, getDocs, orderBy } from "firebase/firestore";
-import { format, startOfYear, endOfYear, startOfMonth, subDays, isAfter } from "date-fns";
-import { ArrowLeft, User, Mail, Briefcase, Calendar, CheckCircle2, Clock, XCircle, FileText, CalendarClock } from "lucide-react";
+import { format, startOfMonth, subDays, isAfter } from "date-fns";
+import { ArrowLeft, User, Mail, Briefcase, Calendar, CheckCircle2, Clock, XCircle, FileText } from "lucide-react";
 import Link from "next/link";
-import { LEAVE_LIMITS, LeaveType } from "@/lib/constants";
+import StaffLeaveBalancesCard from "@/components/StaffLeaveBalancesCard";
 
 interface LeaveRequest {
     id: string;
@@ -30,26 +30,6 @@ export default function StaffDetailsPage({ params }: { params: Promise<{ id: str
     const [leaves, setLeaves] = useState<LeaveRequest[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
-
-    // Calculate balances
-    const leaveBalances: Record<string, number> = {};
-    const currentYear = new Date().getFullYear();
-    const yearStart = format(startOfYear(new Date()), "yyyy-MM-dd");
-    const yearEnd = format(endOfYear(new Date()), "yyyy-MM-dd");
-
-    const approvedYearLeaves = leaves.filter(l =>
-        l.status === "Approved" &&
-        l.fromDate >= yearStart &&
-        l.fromDate <= yearEnd
-    );
-
-    Object.entries(LEAVE_LIMITS).forEach(([type, limit]) => {
-        const used = approvedYearLeaves
-            .filter(l => l.type === type)
-            .reduce((sum, l) => sum + (l.leaveValue || 0), 0);
-        const extra = type === "Casual Leave" ? (staff?.extraCasualLeaves || 0) : 0;
-        leaveBalances[type] = Math.max(0, limit - (used + extra));
-    });
 
     const getStatusIcon = (status: string) => {
         switch (status) {
@@ -164,11 +144,13 @@ export default function StaffDetailsPage({ params }: { params: Promise<{ id: str
                                     <span className={`inline-block mt-1 px-2 py-0.5 text-xs font-bold uppercase rounded-full ${staff.role === 'princi' ? 'bg-purple-100 text-purple-700' :
                                         staff.role === 'dir' ? 'bg-orange-100 text-orange-700' :
                                             staff.role === 'hod' ? 'bg-indigo-100 text-indigo-700' :
+                                                staff.role === 'office' ? 'bg-teal-100 text-teal-700' :
                                                 'bg-gray-100 text-gray-700'
                                         }`}>
                                         {staff.role === 'princi' ? 'Principal' :
                                             staff.role === 'dir' ? 'Director' :
-                                                staff.role === 'hod' ? 'HOD' : 'Staff'}
+                                                staff.role === 'hod' ? 'HOD' :
+                                                    staff.role === 'office' ? 'Office' : 'Staff'}
                                     </span>
                                 </div>
                             </div>
@@ -189,35 +171,17 @@ export default function StaffDetailsPage({ params }: { params: Promise<{ id: str
 
                     {/* Right Column: Leave Balances */}
                     <div className="space-y-6">
-                        {/* Leave Balances Card */}
-                        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden h-full">
-                            <div className="p-4 border-b border-gray-100 bg-gray-50 flex items-center justify-between">
-                                <div className="flex items-center gap-2">
-                                    <CalendarClock className="h-5 w-5 text-gray-500" />
-                                    <h3 className="font-semibold text-gray-900">Leave Balances</h3>
-                                </div>
-                                <span className="text-xs font-medium text-gray-500 bg-white px-2 py-1 rounded-full border border-gray-200">
-                                    {currentYear}
-                                </span>
-                            </div>
-                            <div className="p-4">
-                                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                                    {Object.entries(leaveBalances).map(([type, remaining]) => (
-                                        <div key={type} className="bg-gray-50 rounded-xl p-3 border border-gray-100">
-                                            <p className="text-[10px] sm:text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1 line-clamp-1" title={type}>
-                                                {type}
-                                            </p>
-                                            <div className="flex items-baseline gap-2">
-                                                <span className={`text-xl sm:text-2xl font-bold ${remaining === 0 ? 'text-red-600' : 'text-gray-900'}`}>
-                                                    {remaining}
-                                                </span>
-                                                <span className="text-xs text-gray-400">/ {LEAVE_LIMITS[type as LeaveType]}</span>
-                                            </div>
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-                        </div>
+                        <StaffLeaveBalancesCard
+                            staffId={resolvedParams.id}
+                            staff={staff}
+                            leaves={leaves}
+                            allowEditDutyLeave
+                            onDutyLeaveUpdated={(extraDutyLeaves, year) =>
+                                setStaff((prev: any) =>
+                                    prev ? { ...prev, extraDutyLeaves, extraDutyLeavesYear: year } : prev
+                                )
+                            }
+                        />
                     </div>
                 </div>
 

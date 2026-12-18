@@ -7,7 +7,7 @@ import { collection, addDoc, serverTimestamp, query, where, getDocs, doc, getDoc
 import { useAuth } from "@/lib/AuthContext";
 import { useRouter } from "next/navigation";
 import { differenceInDays, parseISO } from "date-fns";
-import { LEAVE_LIMITS, LeaveType } from "@/lib/constants";
+import { LEAVE_LIMITS, LeaveType, getEffectiveLeaveLimit, getEffectiveLeaveYear, getExtraDutyLeaves } from "@/lib/constants";
 
 export default function LeaveRequestPage() {
     const { user, userData } = useAuth();
@@ -30,9 +30,9 @@ export default function LeaveRequestPage() {
 
         const fetchLeaveBalance = async () => {
             try {
-                const currentYear = new Date().getFullYear();
+                const currentYear = getEffectiveLeaveYear();
                 const currentType = formData.type as LeaveType;
-                const limit = LEAVE_LIMITS[currentType] ?? 0;
+                const limit = getEffectiveLeaveLimit(currentType, userData, currentYear);
 
                 const q = query(
                     collection(db, "leaves"),
@@ -60,7 +60,7 @@ export default function LeaveRequestPage() {
         };
 
         fetchLeaveBalance();
-    }, [user, formData.type, isCompLeave]);
+    }, [user, userData, formData.type, isCompLeave]);
 
     // Helper to check if a date is today
     const isToday = (dateString: string) => {
@@ -336,6 +336,20 @@ export default function LeaveRequestPage() {
                                 <option>Compensatory Leave</option>
                                 <option>Loss of Pay</option>
                             </select>
+                            {!isCompLeave && leaveBalance !== null && (() => {
+                                const remaining = Math.max(0, leaveBalance.limit - leaveBalance.used);
+                                const extraDuty = formData.type === "Duty Leave" ? getExtraDutyLeaves(userData) : 0;
+                                return (
+                                    <div className={`mt-2 px-3 py-2 rounded-lg text-xs font-medium border flex flex-wrap justify-between items-center gap-1 ${remaining === 0 ? "bg-red-50 border-red-200 text-red-700" : "bg-blue-50 border-blue-200 text-blue-700"}`}>
+                                        <span>
+                                            {formData.type} Balance{extraDuty > 0 ? ` (${LEAVE_LIMITS["Duty Leave"]} base + ${extraDuty} additional)` : ""}
+                                        </span>
+                                        <span className="font-bold">
+                                            {remaining} / {leaveBalance.limit} day(s) available
+                                        </span>
+                                    </div>
+                                );
+                            })()}
                         </div>
 
                         <div>

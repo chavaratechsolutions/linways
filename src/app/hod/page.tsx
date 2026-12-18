@@ -7,7 +7,8 @@ import { collection, query, where, getDocs, getCountFromServer } from "firebase/
 import { Users, ClipboardList, Clock, CheckCircle, Calendar, UserPlus, AlertCircle } from "lucide-react";
 import Link from "next/link";
 import { useAuth } from "@/lib/AuthContext";
-import { LEAVE_LIMITS, LeaveType } from "@/lib/constants";
+import { LEAVE_LIMITS, getEffectiveLeaveLimit, getEffectiveLeaveYear, getExtraDutyLeaves } from "@/lib/constants";
+import { CompGrantInput, calculateCompLeaveBalances } from "@/lib/compLeave";
 import { format } from "date-fns";
 
 export default function HodDashboard() {
@@ -20,7 +21,8 @@ export default function HodDashboard() {
     });
     const [loading, setLoading] = useState(true);
     const [myLeaves, setMyLeaves] = useState<any[]>([]);
-    const [allCompGrants, setAllCompGrants] = useState<{ id: string; days: number; expiresAt: number }[]>([]);
+    const [allCompGrants, setAllCompGrants] = useState<CompGrantInput[]>([]);
+    const [now] = useState(() => Date.now());
 
     useEffect(() => {
         if (!db || !user || !userData?.department) return;
@@ -102,22 +104,16 @@ export default function HodDashboard() {
 
         const fetchCompLeave = async () => {
             try {
-                const COMP_VALIDITY_MS = 90 * 24 * 60 * 60 * 1000;
                 const q = query(
                     collection(db, "compLeaveGrants"),
                     where("staffId", "==", user.uid),
                     where("status", "==", "Approved")
                 );
                 const snap = await getDocs(q);
-                const grants = snap.docs.map(d => {
-                    const data = d.data();
-                    const workDateMs = data.date ? new Date(data.date).getTime() : (data.createdAt?.seconds ?? 0) * 1000;
-                    return {
-                        id: d.id,
-                        days: data.grantedDays || 0,
-                        expiresAt: workDateMs + COMP_VALIDITY_MS
-                    };
-                });
+                const grants: CompGrantInput[] = snap.docs.map(d => ({
+                    id: d.id,
+                    ...(d.data() as Omit<CompGrantInput, "id">),
+                }));
                 setAllCompGrants(grants);
             } catch (err) {
                 console.error("Failed to fetch comp leave grants:", err);
@@ -172,8 +168,8 @@ export default function HodDashboard() {
                                 if (type === "Maternity Leave" && userData?.gender !== "Female") return false;
                                 return true;
                             })
-                            .map(([type, limit]) => {
-                            const currentYear = new Date().getFullYear();
+                            .map(([type]) => {
+                            const currentYear = getEffectiveLeaveYear();
                             let used = myLeaves
                                 .filter(l => {
                                     if (l.type !== type || l.status === 'Rejected') return false;
@@ -189,23 +185,14 @@ export default function HodDashboard() {
                                 used += (userData?.extraCasualLeaves || 0);
                             }
 
-                            const effectiveLimit = type === "Compensatory Leave" ? 0 : limit;
+                            const effectiveLimit = type === "Compensatory Leave" ? 0 : getEffectiveLeaveLimit(type, userData, currentYear);
+                            const extraDuty = type === "Duty Leave" ? getExtraDutyLeaves(userData, currentYear) : 0;
                             const percentage = effectiveLimit > 0 ? Math.min((used / effectiveLimit) * 100, 100) : 0;
                             const isNearLimit = effectiveLimit > 0 && percentage >= 80;
 
                             if (type === "Compensatory Leave") {
-                                const sortedGrants = [...allCompGrants].sort((a, b) => a.expiresAt - b.expiresAt);
-                                let remainingUsed = used;
-                                const grantsList = sortedGrants.map(g => {
-                                    const deduct = Math.min(g.days, remainingUsed);
-                                    remainingUsed -= deduct;
-                                    return { ...g, available: g.days - deduct };
-                                });
-                                const now = Date.now();
-                                const trueRemaining = grantsList
-                                    .filter(g => g.expiresAt >= now)
-                                    .reduce((sum, g) => sum + g.available, 0);
-                                const hasValidGrants = sortedGrants.some(g => g.expiresAt >= now);
+                                const { remaining: trueRemaining, activeGrants } = calculateCompLeaveBalances(allCompGrants, myLeaves, now);
+                                const hasValidGrants = activeGrants.length > 0;
 
                                 return (
                                     <div key={type} className="bg-gray-50 rounded-lg p-3 border border-gray-100 flex flex-col justify-between min-h-[76px]">
@@ -230,6 +217,11 @@ export default function HodDashboard() {
                                             {type === "Loss of Pay" ? `${used} Used` : `${used}/${effectiveLimit}`}
                                         </span>
                                     </div>
+                                    {extraDuty > 0 && (
+                                        <p className="text-[11px] font-medium text-blue-600 mb-1.5">
+                                            Includes +{extraDuty} additional days
+                                        </p>
+                                    )}
                                     {type !== "Loss of Pay" && (
                                         <div className="w-full bg-gray-200 rounded-full h-2">
                                             <div

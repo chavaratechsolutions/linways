@@ -4,17 +4,53 @@ import { useState, useEffect } from "react";
 import { signInWithEmailAndPassword } from "firebase/auth";
 import { auth, db } from "@/lib/firebase";
 import { useRouter } from "next/navigation";
-import { doc, getDoc } from "firebase/firestore";
+import { doc, getDoc, onSnapshot } from "firebase/firestore";
 import { useAuth } from "@/lib/AuthContext";
 import { LogIn } from "lucide-react";
+import NotificationPopupModal from "@/components/NotificationPopupModal";
+import {
+    getNotificationDismissKey,
+    LOGIN_NOTIFICATION_DOC_ID,
+    LoginNotificationConfig,
+    NOTIFICATION_COLLECTION,
+    shouldShowLoginNotification,
+} from "@/lib/notifications";
 
 export default function LoginPage() {
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(false);
+    const [loginNotification, setLoginNotification] = useState<LoginNotificationConfig | null>(null);
+    const [dismissedNotifKey, setDismissedNotifKey] = useState<string | null>(null);
     const router = useRouter();
     const { user, role, loading: authLoading } = useAuth();
+
+    useEffect(() => {
+        if (!db) return;
+
+        const unsubscribe = onSnapshot(
+            doc(db, NOTIFICATION_COLLECTION, LOGIN_NOTIFICATION_DOC_ID),
+            (snap) => {
+                if (!snap.exists()) {
+                    setLoginNotification(null);
+                    return;
+                }
+                const data = snap.data();
+                setLoginNotification({
+                    enabled: Boolean(data.enabled),
+                    heading: typeof data.heading === "string" ? data.heading : "",
+                    text: typeof data.text === "string" ? data.text : "",
+                    updatedAt: data.updatedAt,
+                });
+            },
+            (err) => {
+                console.error("Failed to fetch login notification:", err);
+            }
+        );
+
+        return () => unsubscribe();
+    }, []);
 
     useEffect(() => {
         if (!authLoading && user && role) {
@@ -22,6 +58,7 @@ export default function LoginPage() {
             else if (role === "dir") router.push("/director");
             else if (role === "princi") router.push("/principal");
             else if (role === "hod") router.push("/hod");
+            else if (role === "office") router.push("/office");
             else router.push("/staff");
         }
     }, [user, role, authLoading, router]);
@@ -44,6 +81,7 @@ export default function LoginPage() {
                 else if (userRole === "dir") router.push("/director");
                 else if (userRole === "princi") router.push("/principal");
                 else if (userRole === "hod") router.push("/hod");
+                else if (userRole === "office") router.push("/office");
                 else router.push("/staff");
             } else {
                 setError("User record not found in database.");
@@ -60,6 +98,14 @@ export default function LoginPage() {
     };
 
     if (authLoading) return <div className="flex h-screen items-center justify-center">Loading...</div>;
+
+    const activeLoginNotifKey = loginNotification
+        ? getNotificationDismissKey("login", loginNotification)
+        : null;
+    const showLoginPopup =
+        Boolean(activeLoginNotifKey) &&
+        dismissedNotifKey !== activeLoginNotifKey &&
+        shouldShowLoginNotification(loginNotification);
 
     return (
         <div className="flex min-h-[calc(100vh-5rem)] items-center justify-center bg-gray-50 p-4">
@@ -111,6 +157,18 @@ export default function LoginPage() {
                     </div>
                 </form>
             </div>
+
+            <NotificationPopupModal
+                open={showLoginPopup}
+                heading={loginNotification?.heading || ""}
+                text={loginNotification?.text || ""}
+                badgeLabel="Notice"
+                onClose={() => {
+                    if (activeLoginNotifKey) {
+                        setDismissedNotifKey(activeLoginNotifKey);
+                    }
+                }}
+            />
         </div>
     );
 }

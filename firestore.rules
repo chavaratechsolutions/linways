@@ -22,6 +22,19 @@ service cloud.firestore {
       );
     }
 
+    // Function to check if user is specifically Principal or Admin
+    function isPrincipalOrAdmin() {
+      return isAuthenticated() && (
+        getUserData().role == 'admin' ||
+        getUserData().role == 'princi'
+      );
+    }
+
+    // Function to check if user is an office user
+    function isOffice() {
+      return isAuthenticated() && getUserData().role == 'office';
+    }
+
     function isStaff() {
        return isAuthenticated() && (
         getUserData().role == 'staff' || 
@@ -31,18 +44,26 @@ service cloud.firestore {
 
     // Rules for the 'users' collection
     match /users/{userId} {
-      // Users can only read their own profile, Admins can read all
-      allow read: if isAuthenticated() && (request.auth.uid == userId || isAdmin());
+      // Users can only read their own profile, Admins and Office can read all
+      allow read: if isAuthenticated() && (request.auth.uid == userId || isAdmin() || isOffice());
       
       // ONLY admins can create or delete users
       allow create, delete: if isAdmin();
       
-      // Admins can update any user. Users can update their own document,
-      // but cannot change their role, email, or extra leaves.
-      allow update: if isAdmin() || (
+      // Principal and Admin can update any user (including extraDutyLeaves).
+      // Other admin-group roles (Director/HOD) can update user details without changing extraDutyLeaves.
+      // Office can update staff details and extraCasualLeaves without changing role, email, or extraDutyLeaves.
+      // Users can update their own document without changing role, email, or extra leaves.
+      allow update: if isPrincipalOrAdmin() || (
+        isAdmin() &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['extraDutyLeaves', 'extraDutyLeavesYear'])
+      ) || (
+        isOffice() &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'email', 'extraDutyLeaves', 'extraDutyLeavesYear'])
+      ) || (
         isAuthenticated() && 
         request.auth.uid == userId &&
-        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'email', 'extraCasualLeaves'])
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'email', 'extraCasualLeaves', 'extraDutyLeaves', 'extraDutyLeavesYear'])
       );
     }
 
@@ -60,16 +81,18 @@ service cloud.firestore {
 
     // Rules for the 'leaves' collection
     match /leaves/{leaveId} {
-      // Staff can read their own leaves, Admins can read all
-      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      // Staff can read their own leaves, Admins and Office can read all
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin() || isOffice());
       
       // Staff can create leaves if:
       // 1. They are authenticated
       // 2. The UID matches their own
       // 3. The initial status is 'Pending' (Prevents auto-approving their own leave)
+      // Admins and Office can add leaves on behalf of staff.
       allow create: if isAuthenticated() && (
         (request.resource.data.userId == request.auth.uid && request.resource.data.status == 'Pending') ||
-        isAdmin()
+        isAdmin() ||
+        isOffice()
       );
       
       // ONLY admins can update a leave entirely (for approving/rejecting)
@@ -99,11 +122,19 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // Rules for the 'salarySlips' collection (monthly structured salary slips)
+    match /salarySlips/{slipId} {
+      allow read: if isAuthenticated() && (
+        resource.data.userId == request.auth.uid || isAdmin() || isOffice()
+      );
+      allow create, update, delete: if isAdmin() || isOffice();
+    }
+
     // Rules for the 'compLeaveGrants' collection
     match /compLeaveGrants/{grantId} {
-      // Staff can read their own grants; HODs and admins can read all
+      // Staff can read their own grants; HODs, admins, and office can read all
       allow read: if isAuthenticated() && (
-        resource.data.staffId == request.auth.uid || isAdmin()
+        resource.data.staffId == request.auth.uid || isAdmin() || isOffice()
       );
 
       // Only HODs and admins can create comp leave grant records
@@ -123,6 +154,16 @@ service cloud.firestore {
       
       // Only admins/directors can grant vacation leaves
       allow write: if isAdmin();
+    }
+
+    // Rules for the 'siteNotifications' collection
+    match /siteNotifications/{notificationId} {
+      // Login page notification can be read on /login before authentication;
+      // role-targeted notifications require sign-in.
+      allow read: if notificationId == 'loginNotification' || isAuthenticated();
+
+      // Only Admin ('admin') can create or update notifications
+      allow write: if isAuthenticated() && getUserData().role == 'admin';
     }
   }
 }

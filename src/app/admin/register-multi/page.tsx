@@ -82,7 +82,8 @@ export default function RegisterMultiStaffPage() {
                             displayName: row['displayName'] || "",
                             role: (row['designation'] || "") === "Principal" ? "princi" :
                                 (row['designation'] || "") === "Director" ? "dir" :
-                                    (row['designation'] || "") === "Head of Department" ? "hod" : "staff",
+                                    (row['designation'] || "") === "Head of Department" ? "hod" :
+                                        (row['designation'] || "") === "Office" ? "office" : "staff",
                             salutation: row['salutation'] || "Mr.",
                             dateOfJoining: row['dateOfJoining'] || "",
                             appointmentNo: row['appointmentNo'] || "",

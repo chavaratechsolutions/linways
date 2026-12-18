@@ -1,0 +1,510 @@
+"use client";
+
+import { useEffect, useState, Suspense } from "react";
+import DashboardLayout from "@/components/DashboardLayout";
+import { db } from "@/lib/firebase";
+import { collection, query, onSnapshot, where } from "firebase/firestore";
+import { format } from "date-fns";
+import { AlertCircle, CalendarClock, Search, ArrowUpDown, ArrowUp, ArrowDown } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { Timestamp } from "firebase/firestore";
+import DateRangePicker from "@/components/DateRangePicker";
+import LeaveYearScopeControl from "@/components/LeaveYearScopeControl";
+import {
+    getLeaveRequestBalanceSummary,
+    LeaveDataScope,
+    RequestBalanceGrant,
+} from "@/lib/leaveYearScope";
+import { useLeaveYearScope } from "@/lib/useLeaveYearScope";
+
+interface LeaveRequest {
+    id: string;
+    userId: string;
+    userEmail: string;
+    type: string;
+    status: "Pending" | "Approved" | "Rejected" | "Recommended" | "Returned";
+    reason: string;
+    description: string;
+    fromDate: string;
+    toDate: string;
+    leaveValue: number;
+    session: string;
+    createdAt?: Timestamp;
+    recommendedBy?: string;
+    rejectedBy?: string;
+}
+
+interface StaffProfile {
+    displayName?: string;
+    salutation?: string;
+    designation?: string;
+    department?: string;
+    extraDutyLeaves?: number;
+    extraDutyLeavesYear?: number;
+}
+
+interface GrantRecord extends RequestBalanceGrant {
+    staffId?: string;
+    date?: string;
+    grantedDays?: number;
+    createdAt?: { seconds?: number };
+}
+
+type FilterStatus = "All" | "Pending" | "Recommended" | "Approved" | "Rejected" | "Returned";
+type SortKey = "displayName" | "type" | "fromDate" | "status";
+
+interface SortConfig {
+    key: SortKey;
+    direction: "asc" | "desc";
+}
+
+function getStatusBadgeClass(status: LeaveRequest["status"]) {
+    if (status === "Approved") return "bg-green-100 text-green-700 border-green-200";
+    if (status === "Rejected") return "bg-red-100 text-red-700 border-red-200";
+    if (status === "Recommended") return "bg-blue-100 text-blue-700 border-blue-200";
+    if (status === "Returned") return "bg-orange-100 text-orange-700 border-orange-200";
+    return "bg-yellow-100 text-yellow-700 border-yellow-200";
+}
+
+function getStatusLabel(leave: LeaveRequest) {
+    if (leave.status === "Recommended") {
+        return leave.recommendedBy ? `${leave.recommendedBy} Recommended` : "Recommended";
+    }
+    if (leave.status === "Rejected") {
+        return leave.rejectedBy ? `${leave.rejectedBy} Rejected` : "Rejected";
+    }
+    return leave.status;
+}
+
+function OfficeRequestsContent() {
+    const [staffMap, setStaffMap] = useState<Record<string, StaffProfile>>({});
+    const [rawGrants, setRawGrants] = useState<GrantRecord[]>([]);
+    const searchParams = useSearchParams();
+    const statusParam = searchParams.get("status") || "Pending";
+    const initialScope: LeaveDataScope = searchParams.get("year") === "2026" ? "2026" : "current";
+    const { scope, setScope, bounds, leaves, approvedLeaves, loading, error, now } =
+        useLeaveYearScope<LeaveRequest>(initialScope);
+    const paramFilter: FilterStatus = ["All", "Pending", "Recommended", "Approved", "Rejected", "Returned"].includes(statusParam)
+        ? (statusParam as FilterStatus)
+        : "Pending";
+    const [manualFilter, setManualFilter] = useState<{ param: string; status: FilterStatus } | null>(null);
+    const filter: FilterStatus =
+        manualFilter && manualFilter.param === statusParam ? manualFilter.status : paramFilter;
+    const [searchTerm, setSearchTerm] = useState("");
+    const [filterDepartment, setFilterDepartment] = useState("All");
+    const [filterFromDate, setFilterFromDate] = useState("");
+    const [filterToDate, setFilterToDate] = useState("");
+    const [sortConfig, setSortConfig] = useState<SortConfig>({ key: "fromDate", direction: "desc" });
+
+    useEffect(() => {
+        if (!db) return;
+        const q = query(collection(db, "users"), where("role", "in", ["staff", "princi", "dir", "hod", "office"]));
+        const unsubscribe = onSnapshot(q, (snapshot) => {
+            const mapping: Record<string, StaffProfile> = {};
+            snapshot.docs.forEach((d) => {
+                mapping[d.id] = d.data() as StaffProfile;
+            });
+            setStaffMap(mapping);
+        });
+        return () => unsubscribe();
+    }, []);
+
+    useEffect(() => {
+        if (!db) return;
+        const q = query(collection(db, "compLeaveGrants"), where("status", "==", "Approved"));
+        return onSnapshot(q, (snapshot) => {
+            setRawGrants(snapshot.docs.map((d) => d.data() as GrantRecord));
+        });
+    }, []);
+
+    const getBalanceInfo = (leave: LeaveRequest) =>
+        getLeaveRequestBalanceSummary(
+            leave,
+            staffMap[leave.userId],
+            approvedLeaves,
+            rawGrants,
+            bounds,
+            now
+        );
+
+    const filteredLeaves = leaves.filter((l) => {
+        const staff = staffMap[l.userId];
+        const searchLower = searchTerm.toLowerCase();
+        const matchesSearch =
+            !searchTerm ||
+            (staff?.displayName || "").toLowerCase().includes(searchLower) ||
+            (l.userEmail || "").toLowerCase().includes(searchLower) ||
+            (staff?.department || "").toLowerCase().includes(searchLower) ||
+            (l.type || "").toLowerCase().includes(searchLower);
+
+        if (!matchesSearch) return false;
+        if (filterDepartment !== "All" && staff?.department !== filterDepartment) return false;
+
+        if (filterFromDate || filterToDate) {
+            if (filterFromDate && filterToDate) {
+                if (!(l.toDate >= filterFromDate && l.fromDate <= filterToDate)) return false;
+            } else if (filterFromDate) {
+                if (l.toDate < filterFromDate) return false;
+            } else if (filterToDate) {
+                if (l.fromDate > filterToDate) return false;
+            }
+        }
+
+        if (filter === "All") return true;
+        return l.status === filter;
+    });
+
+    const handleSort = (key: SortKey) => {
+        const direction: "asc" | "desc" =
+            sortConfig.key === key && sortConfig.direction === "asc" ? "desc" : "asc";
+        setSortConfig({ key, direction });
+    };
+
+    const sortedFilteredLeaves = [...filteredLeaves].sort((a, b) => {
+        let aValue: string | number = "";
+        let bValue: string | number = "";
+
+        const staffA = staffMap[a.userId];
+        const staffB = staffMap[b.userId];
+
+        switch (sortConfig.key) {
+            case "displayName":
+                aValue = (staffA?.displayName || a.userEmail).toLowerCase();
+                bValue = (staffB?.displayName || b.userEmail).toLowerCase();
+                break;
+            case "type":
+                aValue = a.type.toLowerCase();
+                bValue = b.type.toLowerCase();
+                break;
+            case "fromDate":
+                aValue = new Date(a.fromDate).getTime();
+                bValue = new Date(b.fromDate).getTime();
+                break;
+            case "status":
+                aValue = a.status.toLowerCase();
+                bValue = b.status.toLowerCase();
+                break;
+        }
+
+        if (aValue < bValue) return sortConfig.direction === "asc" ? -1 : 1;
+        if (aValue > bValue) return sortConfig.direction === "asc" ? 1 : -1;
+        return 0;
+    });
+
+    const uniqueDepartments = Array.from(
+        new Set(
+            Object.values(staffMap)
+                .map((staff) => staff?.department)
+                .filter((dep): dep is string => Boolean(dep && dep !== "-"))
+        )
+    ).sort();
+
+    return (
+        <DashboardLayout allowedRole="office">
+            <div className="space-y-6">
+                <div className="flex flex-col gap-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                            <h1 className="text-xl md:text-2xl font-bold text-gray-900">Leave Requests</h1>
+                            <p className="text-sm text-gray-500 text-pretty">View staff leave applications below.</p>
+                        </div>
+                        <LeaveYearScopeControl
+                            scope={scope}
+                            onScopeChange={setScope}
+                            bounds={bounds}
+                            currentLabel="2027+ & Pending 2026"
+                        />
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                        {(["All", "Pending", "Recommended", "Approved", "Rejected", "Returned"] as const).map((status) => (
+                            <button
+                                key={status}
+                                onClick={() => setManualFilter({ param: statusParam, status })}
+                                className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                                    filter === status
+                                        ? "bg-blue-600 text-white shadow-md shadow-blue-200"
+                                        : "bg-white text-gray-600 hover:bg-gray-50 border border-gray-200"
+                                }`}
+                            >
+                                {status}
+                            </button>
+                        ))}
+                    </div>
+
+                    <div className="flex flex-col gap-3">
+                        <div className="relative w-full md:w-96">
+                            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                                <Search className="h-5 w-5 text-gray-400" />
+                            </div>
+                            <input
+                                type="text"
+                                placeholder="Search requests..."
+                                value={searchTerm}
+                                onChange={(e) => setSearchTerm(e.target.value)}
+                                className="block w-full pl-10 pr-3 py-2 border border-gray-300 rounded-xl leading-5 bg-white placeholder-gray-500 focus:outline-none focus:placeholder-gray-400 focus:ring-1 focus:ring-blue-500 focus:border-blue-500 sm:text-sm transition-shadow shadow-sm"
+                            />
+                        </div>
+                        <div className="flex flex-row gap-2 w-full">
+                            <div className="w-1/2 sm:w-auto">
+                                <DateRangePicker
+                                    startDate={filterFromDate}
+                                    endDate={filterToDate}
+                                    onDateChange={(start, end) => {
+                                        setFilterFromDate(start);
+                                        setFilterToDate(end);
+                                    }}
+                                />
+                            </div>
+                            <select
+                                value={filterDepartment}
+                                onChange={(e) => setFilterDepartment(e.target.value)}
+                                className="bg-white border border-gray-300 text-gray-900 text-xs md:text-sm rounded-xl focus:ring-blue-500 focus:border-blue-500 block w-1/2 sm:w-48 p-2 md:p-2.5 transition-shadow shadow-sm cursor-pointer"
+                            >
+                                <option value="All">All Departments</option>
+                                {uniqueDepartments.map((dep) => (
+                                    <option key={dep} value={dep}>
+                                        {dep}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                {error && (
+                    <div className="bg-red-50 border border-red-200 text-red-700 p-4 rounded-xl flex items-center gap-3">
+                        <AlertCircle className="h-5 w-5 shrink-0" />
+                        <p className="text-sm">Error loading data: {error}</p>
+                    </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-4 lg:hidden">
+                    {loading ? (
+                        <div className="text-center py-12 text-gray-400">Loading requests...</div>
+                    ) : sortedFilteredLeaves.length === 0 ? (
+                        <div className="text-center py-12 text-gray-400 italic bg-white rounded-xl border border-gray-100">
+                            No {filter.toLowerCase()} requests found.
+                        </div>
+                    ) : (
+                        sortedFilteredLeaves.map((leave) => {
+                            const staff = staffMap[leave.userId];
+                            const balance = getBalanceInfo(leave);
+                            return (
+                                <div key={leave.id} className="bg-white p-4 rounded-xl border border-gray-100 shadow-sm space-y-3">
+                                    <div className="flex justify-between items-start">
+                                        <div>
+                                            <h3 className="font-semibold text-gray-900 truncate max-w-[200px]">
+                                                {staff ? `${staff.salutation || ""} ${staff.displayName}` : leave.userEmail}
+                                            </h3>
+                                            <p className="text-xs text-gray-500">
+                                                {staff ? `${staff.designation || "-"} • ${staff.department || "-"}` : "External"}
+                                            </p>
+                                            <div className="flex items-center gap-1 mt-1 text-xs text-blue-600 font-medium">
+                                                <CalendarClock className="h-3 w-3" />
+                                                <span>
+                                                    Balance: {balance.remaining} / {balance.limit}
+                                                </span>
+                                            </div>
+                                        </div>
+                                        <span
+                                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${getStatusBadgeClass(leave.status)}`}
+                                        >
+                                            {getStatusLabel(leave)}
+                                        </span>
+                                    </div>
+                                    <div className="text-sm text-gray-600 bg-gray-50 p-2 rounded-lg">
+                                        <p className="font-semibold text-xs uppercase text-blue-600 mb-1">
+                                            {leave.type} ({leave.leaveValue} Days) - {leave.session}
+                                        </p>
+                                        <p className="font-medium break-words">{leave.reason}</p>
+                                        <p className="text-xs mt-1 italic break-words">{leave.description}</p>
+                                    </div>
+                                    <div className="text-xs text-gray-400">
+                                        {leave.fromDate && format(new Date(leave.fromDate), "MMM dd, yyyy")}
+                                        {leave.toDate && leave.toDate !== leave.fromDate && ` - ${format(new Date(leave.toDate), "MMM dd, yyyy")}`}
+                                    </div>
+                                </div>
+                            );
+                        })
+                    )}
+                </div>
+
+                <div className="hidden lg:block bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-left border-collapse">
+                            <thead className="bg-gray-50 border-b border-gray-100">
+                                <tr>
+                                    <th
+                                        className="px-4 py-3 text-xs font-semibold text-gray-600 uppercase tracking-wider text-nowrap cursor-pointer hover:bg-gray-100 transition-colors"
+                                        onClick={() => handleSort("displayName")}
+                                    >
+                                        <div className="flex items-center gap-1">
+                                            Staff Details
+                                            {sortConfig.key === "displayName" ? (
+                                                sortConfig.direction === "asc" ? (
+                                                    <ArrowUp className="h-3 w-3 text-blue-600" />
+                                                ) : (
+                                                    <ArrowDown className="h-3 w-3 text-blue-600" />
+                                                )
+                                            ) : (
+                                                <ArrowUpDown className="h-3 w-3 text-gray-400" />
+                                            )}
+                                        </div>
+                                    </th>
+                                    <th className="px-4 py-3 text-xs font-semibold text-gray-600 uppercase tracking-wider text-nowrap text-center">
+                                        Remaining Balance
+                                    </th>
+                                    <th
+                                        className="px-4 py-3 text-xs font-semibold text-gray-600 uppercase tracking-wider text-nowrap cursor-pointer hover:bg-gray-100 transition-colors"
+                                        onClick={() => handleSort("type")}
+                                    >
+                                        <div className="flex items-center gap-1">
+                                            Type & Duration
+                                            {sortConfig.key === "type" ? (
+                                                sortConfig.direction === "asc" ? (
+                                                    <ArrowUp className="h-3 w-3 text-blue-600" />
+                                                ) : (
+                                                    <ArrowDown className="h-3 w-3 text-blue-600" />
+                                                )
+                                            ) : (
+                                                <ArrowUpDown className="h-3 w-3 text-gray-400" />
+                                            )}
+                                        </div>
+                                    </th>
+                                    <th className="px-4 py-3 text-xs font-semibold text-gray-600 uppercase tracking-wider text-nowrap">
+                                        Reason & Details
+                                    </th>
+                                    <th
+                                        className="px-4 py-3 text-xs font-semibold text-gray-600 uppercase tracking-wider text-nowrap cursor-pointer hover:bg-gray-100 transition-colors"
+                                        onClick={() => handleSort("fromDate")}
+                                    >
+                                        <div className="flex items-center gap-1">
+                                            Dates
+                                            {sortConfig.key === "fromDate" ? (
+                                                sortConfig.direction === "asc" ? (
+                                                    <ArrowUp className="h-3 w-3 text-blue-600" />
+                                                ) : (
+                                                    <ArrowDown className="h-3 w-3 text-blue-600" />
+                                                )
+                                            ) : (
+                                                <ArrowUpDown className="h-3 w-3 text-gray-400" />
+                                            )}
+                                        </div>
+                                    </th>
+                                    <th
+                                        className="px-4 py-3 text-xs font-semibold text-gray-600 uppercase tracking-wider text-nowrap cursor-pointer hover:bg-gray-100 transition-colors"
+                                        onClick={() => handleSort("status")}
+                                    >
+                                        <div className="flex items-center gap-1">
+                                            Status
+                                            {sortConfig.key === "status" ? (
+                                                sortConfig.direction === "asc" ? (
+                                                    <ArrowUp className="h-3 w-3 text-blue-600" />
+                                                ) : (
+                                                    <ArrowDown className="h-3 w-3 text-blue-600" />
+                                                )
+                                            ) : (
+                                                <ArrowUpDown className="h-3 w-3 text-gray-400" />
+                                            )}
+                                        </div>
+                                    </th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-gray-100">
+                                {loading ? (
+                                    <tr>
+                                        <td colSpan={6} className="px-4 py-12 text-center text-gray-400">
+                                            Loading requests...
+                                        </td>
+                                    </tr>
+                                ) : sortedFilteredLeaves.length === 0 ? (
+                                    <tr>
+                                        <td colSpan={6} className="px-4 py-16 text-center text-gray-400">
+                                            No {filter.toLowerCase()} requests found.
+                                        </td>
+                                    </tr>
+                                ) : (
+                                    sortedFilteredLeaves.map((leave) => {
+                                        const staff = staffMap[leave.userId];
+                                        const balance = getBalanceInfo(leave);
+                                        return (
+                                            <tr key={leave.id} className="hover:bg-gray-50 transition-colors">
+                                                <td className="px-4 py-3">
+                                                    <div>
+                                                        <span className="text-sm font-bold text-gray-900 block">
+                                                            {staff ? `${staff.salutation || ""} ${staff.displayName}` : leave.userEmail}
+                                                        </span>
+                                                        <span className="text-xs text-gray-500 block mt-0.5">
+                                                            {staff ? `${staff.designation || "-"} • ${staff.department || "-"}` : "External User"}
+                                                        </span>
+                                                    </div>
+                                                </td>
+                                                <td className="px-4 py-3 text-center">
+                                                    <span
+                                                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
+                                                            balance.remaining === 0
+                                                                ? "bg-red-100 text-red-700"
+                                                                : "bg-blue-50 text-blue-700"
+                                                        }`}
+                                                    >
+                                                        {balance.remaining} left
+                                                    </span>
+                                                </td>
+                                                <td className="px-4 py-3">
+                                                    <div className="text-sm font-medium text-gray-900">{leave.type}</div>
+                                                    <div className="text-xs text-blue-600 font-semibold uppercase">
+                                                        {leave.leaveValue} Day(s) - {leave.session}
+                                                    </div>
+                                                </td>
+                                                <td className="px-4 py-3">
+                                                    <div className="min-w-[150px] max-w-[250px]">
+                                                        <p className="text-sm text-gray-900 font-medium break-words" title={leave.reason}>
+                                                            {leave.reason}
+                                                        </p>
+                                                        <p className="text-xs text-gray-500 mt-0.5 break-words" title={leave.description}>
+                                                            {leave.description}
+                                                        </p>
+                                                    </div>
+                                                </td>
+                                                <td className="px-4 py-3 text-sm text-gray-600">
+                                                    {leave.fromDate && format(new Date(leave.fromDate), "MMM dd, yyyy")}
+                                                    {leave.toDate &&
+                                                        leave.toDate !== leave.fromDate &&
+                                                        ` - ${format(new Date(leave.toDate), "MMM dd, yyyy")}`}
+                                                </td>
+                                                <td className="px-4 py-3">
+                                                    <span
+                                                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${getStatusBadgeClass(leave.status)}`}
+                                                    >
+                                                        {getStatusLabel(leave)}
+                                                    </span>
+                                                </td>
+                                            </tr>
+                                        );
+                                    })
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </DashboardLayout>
+    );
+}
+
+export default function OfficeRequestsPage() {
+    return (
+        <Suspense
+            fallback={
+                <DashboardLayout allowedRole="office">
+                    <div className="flex items-center justify-center min-h-[400px]">
+                        <div className="text-gray-400">Loading requests...</div>
+                    </div>
+                </DashboardLayout>
+            }
+        >
+            <OfficeRequestsContent />
+        </Suspense>
+    );
+}

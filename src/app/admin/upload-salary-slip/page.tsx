@@ -26,7 +26,7 @@ export default function UploadSalarySlip() {
     useEffect(() => {
         const fetchUsers = async () => {
             try {
-                const q = query(collection(db, "users"), where("role", "in", ["staff", "princi", "dir", "hod"]));
+                const q = query(collection(db, "users"), where("role", "in", ["staff", "princi", "dir", "hod", "office"]));
                 const snapshot = await getDocs(q);
                 const fetchedUsers = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as any));
                 setUsers(fetchedUsers);

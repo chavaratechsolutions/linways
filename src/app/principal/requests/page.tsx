@@ -4,12 +4,18 @@ import { useEffect, useState, Suspense } from "react";
 import DashboardLayout from "@/components/DashboardLayout";
 import { db } from "@/lib/firebase";
 import { collection, query, onSnapshot, doc, updateDoc, where } from "firebase/firestore";
-import { format, startOfYear, endOfYear } from "date-fns";
+import { format } from "date-fns";
 import { Check, X, AlertCircle, CalendarClock, Search, ArrowUpDown, ArrowUp, ArrowDown } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { Timestamp } from "firebase/firestore";
-import { LEAVE_LIMITS, LeaveType, COMP_VALIDITY_MS } from "@/lib/constants";
 import DateRangePicker from "@/components/DateRangePicker";
+import LeaveYearScopeControl from "@/components/LeaveYearScopeControl";
+import {
+    getLeaveRequestBalanceSummary,
+    LeaveDataScope,
+    RequestBalanceGrant,
+} from "@/lib/leaveYearScope";
+import { useLeaveYearScope } from "@/lib/useLeaveYearScope";
 
 interface LeaveRequest {
     id: string;
@@ -35,14 +41,13 @@ interface SortConfig {
 }
 
 function AdminRequestManagerContent() {
-    const [leaves, setLeaves] = useState<LeaveRequest[]>([]);
     const [staffMap, setStaffMap] = useState<Record<string, any>>({});
-    const [rawLeaves, setRawLeaves] = useState<any[]>([]);
-    const [rawGrants, setRawGrants] = useState<any[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
+    const [rawGrants, setRawGrants] = useState<RequestBalanceGrant[]>([]);
     const searchParams = useSearchParams();
     const statusParam = searchParams.get("status") || "Pending";
+    const initialScope: LeaveDataScope = searchParams.get("year") === "2026" ? "2026" : "current";
+    const { scope, setScope, bounds, leaves, approvedLeaves, loading, error, now } =
+        useLeaveYearScope<LeaveRequest>(initialScope);
     const [filter, setFilter] = useState<"All" | "Pending" | "Approved" | "Rejected" | "Recommended" | "Returned">(statusParam as any);
     const [searchTerm, setSearchTerm] = useState("");
     const [filterDepartment, setFilterDepartment] = useState("All");
@@ -59,7 +64,7 @@ function AdminRequestManagerContent() {
     // Fetch Staff Details
     useEffect(() => {
         if (!db) return;
-        const q = query(collection(db, "users"), where("role", "in", ["staff", "princi", "dir", "hod"]));
+        const q = query(collection(db, "users"), where("role", "in", ["staff", "princi", "dir", "hod", "office"]));
         const unsubscribe = onSnapshot(q, (snapshot) => {
             const mapping: Record<string, any> = {};
             snapshot.docs.forEach(doc => {
@@ -70,44 +75,13 @@ function AdminRequestManagerContent() {
         return () => unsubscribe();
     }, []);
 
-    // Fetch Raw Approved Leaves for Balance Calculation
-    useEffect(() => {
-        if (!db) return;
-        const q = query(collection(db, "leaves"), where("status", "==", "Approved"));
-        return onSnapshot(q, (snapshot) => {
-            setRawLeaves(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
-        });
-    }, []);
-
     // Fetch Comp Leave Grants
     useEffect(() => {
         if (!db) return;
         const q = query(collection(db, "compLeaveGrants"), where("status", "==", "Approved"));
         return onSnapshot(q, (snapshot) => {
-            setRawGrants(snapshot.docs.map(doc => doc.data()));
+            setRawGrants(snapshot.docs.map(doc => doc.data() as RequestBalanceGrant));
         });
-    }, []);
-
-    // Main Leaves Listener (for the request list)
-    useEffect(() => {
-        if (!db) return;
-        const q = query(collection(db, "leaves"));
-        const unsubscribe = onSnapshot(q, (snapshot) => {
-            const leavesData = snapshot.docs.map(doc => ({
-                id: doc.id,
-                ...doc.data()
-            })) as LeaveRequest[];
-
-            setLeaves(leavesData);
-            setLoading(false);
-            setError(null);
-        }, (err) => {
-            console.error("Firestore Error:", err);
-            setError(err.message);
-            setLoading(false);
-        });
-
-        return () => unsubscribe();
     }, []);
 
     const handleAction = async (id: string, status: "Approved" | "Rejected" | "Returned") => {
@@ -215,9 +189,17 @@ function AdminRequestManagerContent() {
         <DashboardLayout allowedRole="princi">
             <div className="space-y-6">
                 <div className="flex flex-col gap-4">
-                    <div>
-                        <h1 className="text-xl md:text-2xl font-bold text-gray-900">Manage Requests</h1>
-                        <p className="text-sm text-gray-500 text-pretty">Review and respond to leave applications below.</p>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                            <h1 className="text-xl md:text-2xl font-bold text-gray-900">Manage Requests</h1>
+                            <p className="text-sm text-gray-500 text-pretty">Review and respond to leave applications below.</p>
+                        </div>
+                        <LeaveYearScopeControl
+                            scope={scope}
+                            onScopeChange={setScope}
+                            bounds={bounds}
+                            currentLabel="2027+ & Pending 2026"
+                        />
                     </div>
 
                     <div className="flex flex-col gap-3">
@@ -317,7 +299,8 @@ function AdminRequestManagerContent() {
                                         <p className="text-xs mt-1 italic break-words">{leave.description}</p>
                                     </div>
                                     <div className="text-xs text-gray-400">
-                                        {leave.fromDate && format(new Date(leave.fromDate), "MMM dd")} - {leave.toDate && format(new Date(leave.toDate), "MMM dd")}
+                                        {leave.fromDate && format(new Date(leave.fromDate), "MMM dd, yyyy")}
+                                        {leave.toDate && leave.toDate !== leave.fromDate && ` - ${format(new Date(leave.toDate), "MMM dd, yyyy")}`}
                                     </div>
                                     {(leave.status === "Pending" || leave.status === "Recommended") && (
                                         <div className="flex gap-2 pt-2 border-t border-gray-100">
@@ -423,40 +406,14 @@ function AdminRequestManagerContent() {
                                                 </td>
                                                 <td className="px-6 py-4 text-center">
                                                     {(() => {
-                                                        const currentYear = new Date().getFullYear();
-                                                        const yearStart = format(startOfYear(new Date()), "yyyy-MM-dd");
-                                                        const yearEnd = format(endOfYear(new Date()), "yyyy-MM-dd");
-                                                        const now = Date.now();
-
-                                                        let remaining = 0;
-
-                                                        if (leave.type === "Compensatory Leave") {
-                                                            const userGrants = rawGrants.filter(g => g.staffId === leave.userId);
-                                                            const validGrants = userGrants.filter(data => {
-                                                                const workDateMs = data.date ? new Date(data.date).getTime() : (data.createdAt?.seconds ?? 0) * 1000;
-                                                                return (workDateMs + COMP_VALIDITY_MS) >= now;
-                                                            });
-
-                                                            const totalGranted = validGrants.reduce((sum, g) => sum + (g.grantedDays || 0), 0);
-                                                            const minGrantSeconds = validGrants.length > 0
-                                                                ? Math.min(...validGrants.map(data => {
-                                                                    return data.date ? new Date(data.date).getTime() / 1000 : (data.createdAt?.seconds ?? Infinity);
-                                                                }))
-                                                                : Infinity;
-
-                                                            const userLeaves = rawLeaves.filter(l => l.userId === leave.userId);
-                                                            const compUsed = userLeaves
-                                                                .filter(l => l.type === "Compensatory Leave" && (l.createdAt?.seconds ?? 0) >= minGrantSeconds)
-                                                                .reduce((sum, l) => sum + (l.leaveValue || 0), 0);
-
-                                                            remaining = Math.max(0, totalGranted - compUsed);
-                                                        } else {
-                                                            const limit = LEAVE_LIMITS[leave.type as LeaveType] || 0;
-                                                            const used = rawLeaves
-                                                                 .filter(l => l.userId === leave.userId && l.type === leave.type && l.fromDate >= yearStart && l.fromDate <= yearEnd)
-                                                                .reduce((sum, l) => sum + (l.leaveValue || 0), 0);
-                                                            remaining = Math.max(0, limit - used);
-                                                        }
+                                                        const { remaining } = getLeaveRequestBalanceSummary(
+                                                            leave,
+                                                            staff,
+                                                            approvedLeaves,
+                                                            rawGrants,
+                                                            bounds,
+                                                            now
+                                                        );
 
                                                         return (
                                                             <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${remaining === 0
@@ -479,8 +436,8 @@ function AdminRequestManagerContent() {
                                                     </div>
                                                 </td>
                                                 <td className="px-6 py-4 text-sm text-gray-600">
-                                                    {leave.fromDate && format(new Date(leave.fromDate), "MMM dd")}
-                                                    {leave.toDate && leave.toDate !== leave.fromDate && ` - ${format(new Date(leave.toDate), "MMM dd")}`}
+                                                    {leave.fromDate && format(new Date(leave.fromDate), "MMM dd, yyyy")}
+                                                    {leave.toDate && leave.toDate !== leave.fromDate && ` - ${format(new Date(leave.toDate), "MMM dd, yyyy")}`}
                                                 </td>
                                                 <td className="px-6 py-4">
                                                     <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${leave.status === "Approved" ? "bg-green-100 text-green-700 border-green-200" :

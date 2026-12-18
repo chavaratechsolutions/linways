@@ -12,13 +12,15 @@ interface UserData {
     department?: string;
     gender?: string;
     extraCasualLeaves?: number;
+    extraDutyLeaves?: number;
+    extraDutyLeavesYear?: number;
     qualifications?: any[];
     experiences?: any[];
 }
 
 interface AuthContextType {
     user: User | null;
-    role: "admin" | "staff" | "princi" | "dir" | "hod" | null;
+    role: "admin" | "staff" | "princi" | "dir" | "hod" | "office" | null;
     userData: UserData | null;
     loading: boolean;
 }
@@ -32,7 +34,7 @@ const AuthContext = createContext<AuthContextType>({
 
 export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     const [user, setUser] = useState<User | null>(null);
-    const [role, setRole] = useState<"admin" | "staff" | "princi" | "dir" | "hod" | null>(null);
+    const [role, setRole] = useState<"admin" | "staff" | "princi" | "dir" | "hod" | "office" | null>(null);
     const [userData, setUserData] = useState<UserData | null>(null);
     const [loading, setLoading] = useState(true);
     const router = useRouter();
@@ -65,6 +67,8 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
                                         department: data.department,
                                         gender: data.gender,
                                         extraCasualLeaves: data.extraCasualLeaves || 0,
+                                        extraDutyLeaves: data.extraDutyLeaves || 0,
+                                        extraDutyLeavesYear: data.extraDutyLeavesYear,
                                         qualifications: data.qualifications || [],
                                         experiences: data.experiences || []
                                     });

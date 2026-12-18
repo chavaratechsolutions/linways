@@ -43,7 +43,7 @@ export default function DirectorAddLeavePage() {
                 // Fetch staff, hod, princi, director
                 const q = query(
                     collection(db, "users"),
-                    where("role", "in", ["staff", "hod", "princi", "dir"])
+                    where("role", "in", ["staff", "hod", "princi", "dir", "office"])
                 );
                 const snapshot = await getDocs(q);
                 const fetchedUsers = snapshot.docs.map(doc => ({

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { db } from "@/lib/firebase";
 import { collection, doc, updateDoc, onSnapshot, query, where, serverTimestamp } from "firebase/firestore";
 import { Search, Save, CheckCircle, RefreshCw, AlertCircle, User } from "lucide-react";
-import { format, startOfYear, endOfYear } from "date-fns";
+import { getEffectiveLeaveYear } from "@/lib/constants";
 
 interface StaffUser {
     id: string;
@@ -32,9 +32,9 @@ export default function UncountedLeavesManager() {
     const [saving, setSaving] = useState<Record<string, boolean>>({});
     const [success, setSuccess] = useState<Record<string, boolean>>({});
 
-    const currentYear = new Date().getFullYear();
-    const yearStart = format(startOfYear(new Date()), "yyyy-MM-dd");
-    const yearEnd = format(endOfYear(new Date()), "yyyy-MM-dd");
+    const currentYear = getEffectiveLeaveYear();
+    const yearStart = `${currentYear}-01-01`;
+    const yearEnd = `${currentYear}-12-31`;
 
     // Fetch users and leaves
     useEffect(() => {

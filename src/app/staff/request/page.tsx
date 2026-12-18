@@ -7,7 +7,8 @@ import { collection, addDoc, serverTimestamp, query, where, getDocs, doc, getDoc
 import { useAuth } from "@/lib/AuthContext";
 import { useRouter } from "next/navigation";
 import { differenceInDays, parseISO } from "date-fns";
-import { LEAVE_LIMITS, LeaveType } from "@/lib/constants";
+import { LEAVE_LIMITS, LeaveType, getEffectiveLeaveLimit, getEffectiveLeaveYear, getExtraDutyLeaves } from "@/lib/constants";
+import { CompGrantInput, CompLeaveInput, calculateCompLeaveBalances } from "@/lib/compLeave";
 
 export default function LeaveRequestPage() {
     const { user, userData } = useAuth();
@@ -34,7 +35,6 @@ export default function LeaveRequestPage() {
     useEffect(() => {
         if (!user || !isCompLeave) { setCompLeaveBalance(null); return; }
 
-        const COMP_VALIDITY_MS = 90 * 24 * 60 * 60 * 1000; // 90 days in ms
         const now = Date.now();
 
         const fetchBalance = async () => {
@@ -47,40 +47,28 @@ export default function LeaveRequestPage() {
                 );
                 const grantsSnap = await getDocs(grantsQ);
 
-                // Count comp leaves taken from 25 March 2026 onwards
+                // Fetch all compensatory leaves for FIFO expiry-aware matching
                 const usedQ = query(
                     collection(db, "leaves"),
                     where("userId", "==", user.uid),
                     where("type", "==", "Compensatory Leave")
                 );
                 const usedSnap = await getDocs(usedQ);
-                const totalUsed = usedSnap.docs
-                    .filter(d => {
-                        const data = d.data();
-                        return data.status !== "Rejected" && (data.fromDate || "") >= "2026-03-25";
-                    })
-                    .reduce((sum, d) => sum + (d.data().leaveValue || 0), 0);
 
-                // Build detailed list of individual grants for the UI
-                let remainingUsed = totalUsed;
-                const allGrants = grantsSnap.docs
-                    .map(d => {
-                        const data = d.data();
-                        const days = data.grantedDays || 0;
-                        const workDateMs = data.date ? new Date(data.date).getTime() : (data.createdAt?.seconds ?? 0) * 1000;
-                        const expiresAt = workDateMs + COMP_VALIDITY_MS;
-                        return { id: d.id, days, expiresAt, reason: data.reason || "" };
-                    })
-                    .sort((a, b) => a.expiresAt - b.expiresAt); // Oldest expiry first
+                const grants: CompGrantInput[] = grantsSnap.docs.map(d => ({
+                    id: d.id,
+                    ...(d.data() as Omit<CompGrantInput, "id">),
+                }));
+                const usedLeaves: CompLeaveInput[] = usedSnap.docs.map(d => d.data() as CompLeaveInput);
 
-                const grantsListAfterDeduction = allGrants.map(g => {
-                    const deduct = Math.min(g.days, remainingUsed);
-                    remainingUsed -= deduct;
-                    return { ...g, available: g.days - deduct };
-                });
-
-                const grantsList = grantsListAfterDeduction.filter(g => g.expiresAt >= now && g.available > 0);
-                const trueRemaining = grantsList.reduce((sum, g) => sum + g.available, 0);
+                const { remaining: trueRemaining, activeGrants } = calculateCompLeaveBalances(grants, usedLeaves, now);
+                const grantsList = activeGrants.map(g => ({
+                    id: g.id,
+                    days: g.days,
+                    expiresAt: g.expiresAt,
+                    available: g.available,
+                    reason: g.reason,
+                }));
 
                 const nearestExpiryMs = grantsList.length > 0 ? grantsList[0].expiresAt : null;
 
@@ -99,9 +87,9 @@ export default function LeaveRequestPage() {
 
         const fetchLeaveBalance = async () => {
             try {
-                const currentYear = new Date().getFullYear();
+                const currentYear = getEffectiveLeaveYear();
                 const currentType = formData.type as LeaveType;
-                const limit = LEAVE_LIMITS[currentType] ?? 0;
+                const limit = getEffectiveLeaveLimit(currentType, userData, currentYear);
 
                 const q = query(
                     collection(db, "leaves"),
@@ -129,7 +117,7 @@ export default function LeaveRequestPage() {
         };
 
         fetchLeaveBalance();
-    }, [user, formData.type, isCompLeave]);
+    }, [user, userData, formData.type, isCompLeave]);
 
     // Helper to check if a date is today
     const isToday = (dateString: string) => {
@@ -470,6 +458,20 @@ export default function LeaveRequestPage() {
                             {isCompLeave && compLeaveBalance === null && (
                                 <p className="mt-1.5 text-xs text-gray-400 italic">Loading your comp leave balance…</p>
                             )}
+                            {!isCompLeave && leaveBalance !== null && (() => {
+                                const remaining = Math.max(0, leaveBalance.limit - leaveBalance.used);
+                                const extraDuty = formData.type === "Duty Leave" ? getExtraDutyLeaves(userData) : 0;
+                                return (
+                                    <div className={`mt-2 px-3 py-2 rounded-lg text-xs font-medium border flex flex-wrap justify-between items-center gap-1 ${remaining === 0 ? "bg-red-50 border-red-200 text-red-700" : "bg-blue-50 border-blue-200 text-blue-700"}`}>
+                                        <span>
+                                            {formData.type} Balance{extraDuty > 0 ? ` (${LEAVE_LIMITS["Duty Leave"]} base + ${extraDuty} additional)` : ""}
+                                        </span>
+                                        <span className="font-bold">
+                                            {remaining} / {leaveBalance.limit} day(s) available
+                                        </span>
+                                    </div>
+                                );
+                            })()}
                         </div>
 
                         <div>

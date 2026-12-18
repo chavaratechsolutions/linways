@@ -6,16 +6,73 @@ import { useEffect, useState } from "react";
 import Sidebar from "./Sidebar";
 import { Menu } from "lucide-react";
 import Link from "next/link";
+import { doc, onSnapshot } from "firebase/firestore";
+import { db } from "@/lib/firebase";
+import NotificationPopupModal from "./NotificationPopupModal";
+import {
+    getNotificationDismissKey,
+    NOTIFICATION_COLLECTION,
+    NotificationRole,
+    NOTIFICATION_ROLE_OPTIONS,
+    ROLE_NOTIFICATION_DOC_ID,
+    RoleNotificationConfig,
+    shouldShowRoleNotification,
+} from "@/lib/notifications";
 
 interface DashboardLayoutProps {
     children: React.ReactNode;
-    allowedRole?: "admin" | "staff" | "dir" | "princi" | "hod";
+    allowedRole?: "admin" | "staff" | "dir" | "princi" | "hod" | "office";
 }
 
 export default function DashboardLayout({ children, allowedRole }: DashboardLayoutProps) {
     const { user, role, loading } = useAuth();
     const router = useRouter();
     const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+    const [roleNotification, setRoleNotification] = useState<RoleNotificationConfig | null>(null);
+    const [dismissedNotifKey, setDismissedNotifKey] = useState<string | null>(null);
+
+    useEffect(() => {
+        if (!db || !user || !role || role === "admin") {
+            return;
+        }
+
+        const unsubscribe = onSnapshot(
+            doc(db, NOTIFICATION_COLLECTION, ROLE_NOTIFICATION_DOC_ID),
+            (snap) => {
+                if (!snap.exists()) {
+                    setRoleNotification(null);
+                    return;
+                }
+                const data = snap.data();
+                const config: RoleNotificationConfig = {
+                    enabled: Boolean(data.enabled),
+                    roles: Array.isArray(data.roles)
+                        ? data.roles.filter((r: unknown): r is NotificationRole =>
+                              NOTIFICATION_ROLE_OPTIONS.some((opt) => opt.value === r)
+                          )
+                        : [],
+                    heading: typeof data.heading === "string" ? data.heading : "",
+                    text: typeof data.text === "string" ? data.text : "",
+                    updatedAt: data.updatedAt,
+                };
+                setRoleNotification(config);
+
+                const key = getNotificationDismissKey(user.uid, config);
+                try {
+                    if (window.sessionStorage.getItem(key) === "1") {
+                        setDismissedNotifKey(key);
+                    }
+                } catch {
+                    // Ignore storage restrictions
+                }
+            },
+            (err) => {
+                console.error("Failed to fetch role notification:", err);
+            }
+        );
+
+        return () => unsubscribe();
+    }, [user, role]);
 
     useEffect(() => {
         if (!loading) {
@@ -35,6 +92,7 @@ export default function DashboardLayout({ children, allowedRole }: DashboardLayo
                         else if (role === "dir") router.push("/director");
                         else if (role === "hod") router.push("/hod");
                         else if (role === "princi") router.push("/principal");
+                        else if (role === "office") router.push("/office");
                         else router.push("/staff");
                     }
                 }
@@ -79,6 +137,7 @@ export default function DashboardLayout({ children, allowedRole }: DashboardLayo
         else if (role === "dir") dashboardHref = "/director";
         else if (role === "princi") dashboardHref = "/principal";
         else if (role === "hod") dashboardHref = "/hod";
+        else if (role === "office") dashboardHref = "/office";
         else dashboardHref = "/staff";
     }
 
@@ -117,13 +176,32 @@ export default function DashboardLayout({ children, allowedRole }: DashboardLayo
         );
     }
 
+    const activeNotifKey =
+        user && roleNotification && role !== "admin"
+            ? getNotificationDismissKey(user.uid, roleNotification)
+            : null;
+    const showRolePopup =
+        Boolean(activeNotifKey) &&
+        dismissedNotifKey !== activeNotifKey &&
+        shouldShowRoleNotification(roleNotification, role);
+
+    const handleDismissRolePopup = () => {
+        if (!activeNotifKey) return;
+        setDismissedNotifKey(activeNotifKey);
+        try {
+            window.sessionStorage.setItem(activeNotifKey, "1");
+        } catch {
+            // Ignore storage restrictions
+        }
+    };
+
     return (
-        <div className="flex h-screen bg-gray-50 overflow-hidden">
+        <div className="flex h-screen bg-gray-50 overflow-hidden print:h-auto print:overflow-visible print:bg-white">
             <Sidebar isOpen={isSidebarOpen} setIsOpen={setIsSidebarOpen} />
 
-            <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+            <div className="flex-1 flex flex-col min-w-0 overflow-hidden print:overflow-visible">
                 {/* Mobile Header */}
-                <header className="flex h-16 items-center justify-between border-b border-gray-200 bg-white px-4 [@media(min-aspect-ratio:3/2)]:hidden shrink-0">
+                <header className="flex h-16 items-center justify-between border-b border-gray-200 bg-white px-4 [@media(min-aspect-ratio:3/2)]:hidden shrink-0 print:hidden">
                     <Link href={dashboardHref}>
                         <span className="text-lg font-bold text-blue-600 hover:text-blue-700 transition-colors">HR Management System</span>
                     </Link>
@@ -135,12 +213,19 @@ export default function DashboardLayout({ children, allowedRole }: DashboardLayo
                     </button>
                 </header>
 
-                <main className="flex-1 overflow-y-auto p-4 md:p-8">
+                <main className="flex-1 overflow-y-auto p-4 md:p-8 print:overflow-visible print:p-0">
                     <div className="mx-auto max-w-7xl">
                         {children}
                     </div>
                 </main>
             </div>
+
+            <NotificationPopupModal
+                open={showRolePopup}
+                heading={roleNotification?.heading || ""}
+                text={roleNotification?.text || ""}
+                onClose={handleDismissRolePopup}
+            />
         </div>
     );
 }

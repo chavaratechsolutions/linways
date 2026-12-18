@@ -23,6 +23,7 @@ export default function Header() {
         else if (role === "dir") dashboardHref = "/director";
         else if (role === "princi") dashboardHref = "/principal";
         else if (role === "hod") dashboardHref = "/hod";
+        else if (role === "office") dashboardHref = "/office";
         else dashboardHref = "/staff";
     }
 
@@ -86,7 +87,7 @@ export default function Header() {
     }, [showExamsButton, role, userData?.department]);
 
     return (
-        <header className="flex h-20 w-full items-center justify-between border-b border-blue-700 bg-blue-600 px-4 text-white md:px-6">
+        <header className="flex h-20 w-full items-center justify-between border-b border-blue-700 bg-blue-600 px-4 text-white md:px-6 print:hidden">
             <Link href={dashboardHref} className="flex items-center gap-2">
                 <Image
                     src="/img/carmellogo.png"

@@ -72,6 +72,7 @@ export default function CompleteProfilePage() {
     else if (role === "dir") dashboardHref = "/director";
     else if (role === "princi") dashboardHref = "/principal";
     else if (role === "hod") dashboardHref = "/hod";
+    else if (role === "office") dashboardHref = "/office";
     else dashboardHref = "/staff";
 
     const handleSaveProfile = async () => {
